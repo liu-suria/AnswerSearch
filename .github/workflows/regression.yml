@@ -1,0 +1,17 @@
+name: 回归测试
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test tests/core.test.cjs
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.65.1 xlsx@0.18.5 pinyin-pro@3.26.0
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/browser.cjs

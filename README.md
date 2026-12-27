@@ -169,7 +169,7 @@ beijing
 - SheetJS
 - pinyin-pro
 
-项目没有使用 React、Vue、Node.js 或构建工具。
+页面运行和部署无需 Node.js 或构建工具。仅[回归测试](docs/architecture-governance.md)使用 Node.js 和 Playwright。
 
 ## 本地运行
 
@@ -217,7 +217,9 @@ AnswerSearch/
 ├── index.html          # 页面结构与资源引用
 ├── styles.css          # 基础页面和响应式样式
 ├── smart.css           # 智能字段及知识条目展示样式
-├── app.js              # 解析、缓存、搜索与交互逻辑
+├── core.js             # 表格解析、索引与检索规则
+├── app.js              # 文件读取、缓存、渲染与交互
+├── tests/              # 单元与浏览器回归测试
 ├── favicon.svg         # 网站图标
 ├── 题库导入模板.csv     # 示例模板
 └── README.md           # 项目介绍
