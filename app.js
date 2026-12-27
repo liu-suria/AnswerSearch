@@ -106,7 +106,7 @@
     els.firstUse.classList.toggle("hidden", has);
     els.workspace.classList.toggle("hidden", !has);
     if (!has) {
-      cancelAnimationFrame(pendingBatch);
+      cancelBatch();
       els.results.replaceChildren();
       return;
     }
@@ -127,7 +127,11 @@
   }
 
   let composing = false;
-  let pendingBatch;
+  let pendingBatch, generation = 0;
+  function cancelBatch() {
+    generation++;
+    cancelAnimationFrame(pendingBatch);
+  }
   function search() {
     const bank = activeBank();
     if (!bank || composing) return;
@@ -138,21 +142,42 @@
     els.noResult.classList.toggle("hidden", !terms.length || !!matched.length);
     els.resultSummary.textContent = terms.length ? `命中 ${matched.length} 条` : "请输入关键词";
     const highlight = highlighter(terms);
-    cancelAnimationFrame(pendingBatch);
-    els.results.replaceChildren();
-    function append(start, end) {
-      let html = "";
-      for (let i = start; i < end; i++) html += card(matched[i], i, highlight);
-      els.results.insertAdjacentHTML("beforeend", html);
+    cancelBatch();
+    const current = generation;
+    let i = 0, html = "";
+    while (i < Math.min(20, matched.length)) {
+      html += card(matched[i], i, highlight);
+      i++;
     }
-    const first = Math.min(20, matched.length);
-    append(0, first);
-    if (first < matched.length) {
-      // Give the first cards a paint opportunity before one final layout.
-      pendingBatch = requestAnimationFrame(() => {
-        pendingBatch = requestAnimationFrame(() => append(first, matched.length));
-      });
+    els.results.innerHTML = html;
+    if (i === matched.length) return;
+
+    // Parse detached batches so yielding does not lay out the entire list each time.
+    const fragment = document.createDocumentFragment();
+    const template = document.createElement("template");
+    async function buildRemainder() {
+      while (i < matched.length) {
+        if (generation !== current) return;
+        const deadline = performance.now() + 8;
+        const minimum = i + 128;
+        const limit = Math.min(i + 512, matched.length);
+        let batch = "";
+        do {
+          batch += card(matched[i], i, highlight);
+          i++;
+        } while (i < limit && (i < minimum || performance.now() < deadline));
+        template.innerHTML = batch;
+        fragment.append(template.content);
+        if (i < matched.length) {
+          if (globalThis.scheduler?.yield) await scheduler.yield();
+          else await new Promise(resolve => setTimeout(resolve, 0));
+        }
+      }
+      if (generation === current) els.results.append(fragment);
     }
+    pendingBatch = requestAnimationFrame(() => {
+      pendingBatch = requestAnimationFrame(buildRemainder);
+    });
   }
 
   function highlighter(terms) {
@@ -245,10 +270,13 @@
     if (del) {
       e.stopPropagation();
       const id = del.dataset.delete;
-      if (confirm("确认删除这个本地题库？")) enqueue(async () => {
+      if (!confirm("确认删除这个本地题库？")) return;
+      if (activeBankId === id) cancelBatch();
+      enqueue(async () => {
         try {
           await transact("readwrite", (store) => store.delete(id));
         } catch {
+          if (activeBankId === id) search();
           showError("删除资料库失败，请重试。");
           return;
         }
