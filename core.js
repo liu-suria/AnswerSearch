@@ -82,15 +82,19 @@ const AnswerSearch = (() => {
     }
   }
   function trimMatrix(matrix) {
-    const rows = (matrix || []).map((row) => (row || []).map(clean)).filter((row) => row.some(Boolean));
-    if (!rows.length) return [];
-    let last = 0;
-    rows.forEach((r) =>
-      r.forEach((v, i) => {
-        if (v) last = Math.max(last, i);
-      }),
-    );
-    return rows.map((r) => Array.from({ length: last + 1 }, (_, i) => r[i] || ""));
+    const rows = [];
+    let width = 0;
+    for (const source of matrix || []) {
+      const row = (source || []).map(clean);
+      let end = row.length;
+      while (end && !row[end - 1]) end--;
+      if (!end) continue;
+      width = Math.max(width, end);
+      rows.push(row);
+    }
+    // Only the header needs slots for absent cells in wider rows.
+    if (rows.length) rows[0] = Array.from({ length: width }, (_, i) => rows[0][i] || "");
+    return rows;
   }
   function looksLikeHeader(row, nextRows) {
     const values = row.filter(Boolean);
@@ -151,7 +155,7 @@ const AnswerSearch = (() => {
       const options = ["A", "B", "C", "D", "E", "F"].map((letter) => row[columns["option" + letter]] || "");
       const primary = row[columns.question] ? columns.question : row.findIndex((v, j) => v && !used.has(j));
       const question = row[primary] || row.find(Boolean);
-      const answer = pair ? (row[0] ? row[1] : "") : row[columns.answer] || "";
+      const answer = pair ? (row[0] ? row[1] || "" : "") : row[columns.answer] || "";
       const extras = [];
       if (!pair)
         row.forEach((value, j) => {
@@ -179,6 +183,7 @@ const AnswerSearch = (() => {
   }
 
   function parseCsvMatrix(text) {
+    if (!text.includes('"')) return text.split(/\r\n?|\n/).map(line => line.split(","));
     const rows = [];
     let row = [],
       cell = "",
