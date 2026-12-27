@@ -82,3 +82,9 @@ test("旧索引重建，字段内忽略空格，字段间仅分词匹配", () =>
     delete global.pinyinPro;
   }
 });
+
+test("分类用作标题时不重复显示", () => {
+  const [q] = parseSheet([["分类", "答案"], ["地理", "甲"]], "表");
+  assert.equal(q.question, "地理");
+  assert.deepEqual(q.extras, []);
+});

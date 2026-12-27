@@ -126,13 +126,14 @@ const AnswerSearch = (() => {
     q.type = q.options.some(Boolean) ? "choice" : "qa";
     q.kind ||= q.type === "choice" ? "question" : "qa";
     const convert = typeof globalThis.pinyinPro?.pinyin === "function";
-    if (q.searchText && q.indexVersion !== 2) {
+    if (q.indexVersion !== 2) {
       q.searchText = "";
-      q.pinyinText = "";
+      if (q.pinyinText) q.legacyPinyin = true;
     }
     q.indexVersion = 2;
     q.pinyinText ||= "";
-    if (!q.searchText || (!q.pinyinText && convert)) {
+    const rebuildPinyin = convert && (!q.pinyinText || q.legacyPinyin);
+    if (!q.searchText || rebuildPinyin) {
       const text = [
         q.question,
         q.answer,
@@ -142,7 +143,13 @@ const AnswerSearch = (() => {
         q.sheetName,
       ].join("\u001f");
       q.searchText ||= normalize(text);
-      if (convert) q.pinyinText ||= normalize(pinyinText(text));
+      if (rebuildPinyin) {
+        const converted = normalize(pinyinText(text));
+        if (converted) {
+          q.pinyinText = converted;
+          delete q.legacyPinyin;
+        }
+      }
     }
     return q;
   }
@@ -168,7 +175,7 @@ const AnswerSearch = (() => {
       const extras = [];
       if (!pair)
         row.forEach((value, j) => {
-          if (value && (j === columns.type || (j !== primary && !used.has(j))))
+          if (value && j !== primary && (j === columns.type || !used.has(j)))
             extras.push({ label: headers[j], value });
         });
       const kind = options.some(Boolean)

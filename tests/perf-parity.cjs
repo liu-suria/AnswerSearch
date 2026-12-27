@@ -22,7 +22,7 @@ function expectedRecords(rows) {
       const source = sources[i];
       if (source.answer === source.question) q.answer = "";
       const value = String(data[i + 1][classification] ?? "").trim();
-      if (value) {
+      if (value && source.question !== String(classification)) {
         const pos = source.extras.filter(x => Number(x.value) < classification).length;
         q.extras.splice(pos, 0, { label: "题型", value });
       }

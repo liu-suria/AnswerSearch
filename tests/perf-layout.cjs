@@ -31,8 +31,6 @@ const assert = require("node:assert/strict");
             input.value = text;
             input.dispatchEvent(new Event("input"));
           }
-          // Stop the upload panel's smooth scroll at the same viewport origin.
-          window.scrollTo({ top: 0, behavior: "instant" });
           const frame = () => new Promise(requestAnimationFrame);
           search("城市");
           await frame();
@@ -44,7 +42,11 @@ const assert = require("node:assert/strict");
           search("城市");
           await frame();
           await frame();
+          // A pending smooth scroll can advance during the search frames.
+          const previousScroll = scrollY;
+          window.scrollTo({ top: 0, behavior: "instant" });
           return {
+            previousScroll, scroll: scrollY,
             first,
             after,
             count: out.childElementCount,
@@ -54,12 +56,15 @@ const assert = require("node:assert/strict");
             }),
           };
         });
+        console.log(root, width, "scroll before measurement", snapshot.previousScroll, snapshot.rects[0]);
+        assert.equal(snapshot.scroll, 0);
         assert.equal(snapshot.after, 1);
         assert.equal(snapshot.count, 120);
         if (root === ".") assert.equal(snapshot.first, 20);
         boxes.push(snapshot.rects);
         await page.close();
       }
+      assert.equal(boxes[0].length, boxes[1].length);
       const diffs = boxes[0].filter((a, i) => a.some((v, j) => v !== boxes[1][i][j]));
       console.log(width, boxes[0].length, "rects, differences", diffs.length, diffs.slice(0, 5));
       assert.equal(diffs.length, 0);

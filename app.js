@@ -4,6 +4,7 @@
     META = "banksMeta",
     PAYLOADS = "bankPayloads",
     DB_VERSION = 2;
+  const storageError = "浏览器本地存储初始化失败，请确认未处于严格隐私模式。";
   const els = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), el => [el.id, el]));
   let banks = [],
     activeBankId = "",
@@ -30,7 +31,10 @@
           cursor.continue();
         };
       };
+      const blocked = "资料库升级受阻，请关闭其他打开本页面的标签页，升级将自动继续。";
+      req.onblocked = () => showError(blocked);
       req.onsuccess = () => {
+        if (els.loadError.textContent === blocked) hideError();
         req.result.onversionchange = () => req.result.close();
         resolve(req.result);
       };
@@ -85,13 +89,20 @@
     }
     return AnswerSearch.readFile(file, ext);
   }
+  let pendingImports = 0;
   function handleFiles(files) {
     const snapshot = Array.from(files);
     els.fileInput.value = "";
-    enqueue(() => importFiles(snapshot));
+    const first = pendingImports++ === 0;
+    enqueue(async () => {
+      if (first) hideError();
+      await importFiles(snapshot);
+    }).finally(() => {
+      pendingImports--;
+      if (!pendingImports && els.loadError.classList.contains("hidden")) closeUpload();
+    });
   }
   async function importFiles(files) {
-    hideError();
     for (const file of files) {
       const ext = file.name.split(".").pop().toLowerCase();
       if (!["xlsx", "xls", "csv"].includes(ext)) {
@@ -123,7 +134,26 @@
         showError(`${file.name}：${message || "解析失败"}`);
       }
     }
-    if (els.loadError.classList.contains("hidden")) closeUpload();
+  }
+
+  function refreshIndexes(bank, rows) {
+    let changed = false;
+    rows.forEach((row, i) => {
+      const { indexVersion, searchText, pinyinText, legacyPinyin } = row;
+      indexRecord(row, i);
+      changed ||= indexVersion !== row.indexVersion || searchText !== row.searchText ||
+        pinyinText !== row.pinyinText || legacyPinyin !== row.legacyPinyin;
+    });
+    if (!changed) return;
+    // Check the revision inside the write transaction, including changes from other tabs.
+    setTimeout(() => {
+      transact([META, PAYLOADS], "readwrite", (meta, payloads) => {
+        const check = meta.get(bank.id);
+        check.onsuccess = () => {
+          if (check.result && check.result.updatedAt === bank.updatedAt) payloads.put(rows, bank.id);
+        };
+      }).catch(() => { /* A failed cache refresh leaves the original payload usable. */ });
+    }, 0);
   }
 
   // Keep only the active payload. A later selection supersedes any pending read.
@@ -144,7 +174,8 @@
     try {
       const rows = imported ?? await transact([PAYLOADS], "readonly", store => store.get(bank.id));
       if (current !== selection) return;
-      questions = imported ?? rows.map(indexRecord);
+      if (!imported) refreshIndexes(bank, rows);
+      questions = rows;
       els.firstUse.classList.add("hidden");
       els.workspace.classList.remove("hidden");
       search();
@@ -361,7 +392,7 @@
       await selectBank(banks[0]);
       return true;
     } catch {
-      showError("浏览器本地存储初始化失败，请确认未处于严格隐私模式。");
+      showError(storageError);
       els.firstUse.classList.remove("hidden");
     }
   })();
@@ -369,6 +400,8 @@
   function enqueue(action) {
     mutations = mutations.then(async () => {
       if (await ready) await action();
+      else showError(storageError);
     }).catch(() => showError("本地题库操作失败，请重试。"));
+    return mutations;
   }
 })();
