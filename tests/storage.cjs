@@ -54,3 +54,61 @@ test("early same-name imports serialize, replace in place and preserve unrelated
   await page.getByText("1 个", { exact: true }).waitFor();
   assert.ok(await card.evaluate(el => el.isConnected));
 });
+
+test("real v1 upgrade, lazy reads, rollback and reload", async t => {
+  const page = await offline(t);
+  await page.route("**/app.js", r => r.fulfill({ body: "" }));
+  await page.goto(url);
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open("answersearch-db", 1);
+    req.onupgradeneeded = () => {
+      const store = req.result.createObjectStore("banks", { keyPath: "id" });
+      for (const id of ["A", "B"]) store.put({
+        id, name: id + ".csv", updatedAt: id === "A" ? 2 : 1, sheetCount: 1,
+        questions: [{ question: id + "甲乙", answer: "丙丁", searchText: id.toLowerCase() + "甲乙丙丁" }],
+      });
+    };
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { req.result.close(); resolve(); };
+  }));
+  await page.unroute("**/app.js");
+  await page.addInitScript(() => {
+    window.reads = [];
+    for (const method of ["get", "getAll"]) {
+      const original = IDBObjectStore.prototype[method];
+      IDBObjectStore.prototype[method] = function (...args) {
+        reads.push([this.name, method, ...args]);
+        return original.apply(this, args);
+      };
+    }
+  });
+  await page.reload();
+  const input = page.locator("#searchInput");
+  await input.fill("乙丙");
+  assert.deepEqual(await page.evaluate(() => reads), [["banksMeta", "getAll"], ["bankPayloads", "get", "A"]]);
+  assert.equal(await page.locator(".question-card").count(), 0);
+  await input.fill("甲乙");
+  await page.click(".bank-item:not(.active) .bank-select");
+  await page.getByText("B甲乙", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => reads.at(-1)), ["bankPayloads", "get", "B"]);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "bankPayloads") throw new DOMException("quota", "QuotaExceededError");
+      return put.apply(this, args);
+    };
+  });
+  await page.locator("#fileInput").setInputFiles({
+    name: "B.csv", mimeType: "text/csv", buffer: Buffer.from("问题,答案\n替换,失败\n第二,条"),
+  });
+  await page.locator("#loadError").waitFor();
+  await page.reload();
+  await input.fill("甲乙");
+  await page.getByText("A甲乙", { exact: true }).waitFor();
+  await page.click(".active .bank-delete");
+  await page.getByText("B甲乙", { exact: true }).waitFor();
+  await page.reload();
+  await input.waitFor();
+  assert.equal(await page.locator(".bank-item").count(), 1);
+  assert.match(await page.textContent("#fileSummary"), /B.csv · 共 1 条/);
+});

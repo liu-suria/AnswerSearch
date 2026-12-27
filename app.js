@@ -1,31 +1,55 @@
 (() => {
   "use strict";
   const DB_NAME = "answersearch-db",
-    STORE = "banks",
-    DB_VERSION = 1;
+    META = "banksMeta",
+    PAYLOADS = "bankPayloads",
+    DB_VERSION = 2;
   const els = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), el => [el.id, el]));
   let banks = [],
     activeBankId = "",
-    db;
+    questions, selection = 0, db;
   const { indexRecord, query } = AnswerSearch;
   function openDb() {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(STORE))
-          req.result.createObjectStore(STORE, { keyPath: "id" });
+        const database = req.result;
+        const meta = database.createObjectStore(META, { keyPath: "id" });
+        const payloads = database.createObjectStore(PAYLOADS);
+        if (!database.objectStoreNames.contains("banks")) return;
+        const scan = req.transaction.objectStore("banks").openCursor();
+        scan.onsuccess = () => {
+          const cursor = scan.result;
+          if (!cursor) {
+            database.deleteObjectStore("banks");
+            return;
+          }
+          const { questions = [], ...bank } = cursor.value;
+          meta.add({ ...bank, count: questions.length });
+          payloads.add(questions, bank.id);
+          cursor.continue();
+        };
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        req.result.onversionchange = () => req.result.close();
+        resolve(req.result);
+      };
       req.onerror = () => reject(req.error);
     });
   }
 
-  function transact(mode, action) {
+  function transact(stores, mode, action) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
-      const request = action(tx.objectStore(STORE));
-      tx.oncomplete = () => resolve(request.result);
+      const tx = db.transaction(stores, mode);
       tx.onabort = () => reject(tx.error);
+      try {
+        const request = action(...stores.map(name => tx.objectStore(name)));
+        tx.oncomplete = () => resolve(request?.result);
+      } catch (error) {
+        // A synchronous clone/quota failure must also roll back the first write.
+        tx.abort();
+        reject(error);
+      }
     });
   }
   const uid = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -81,47 +105,62 @@
         const bank = {
           id: existing?.id || uid(),
           name: file.name,
-          questions: records,
+          count: records.length,
           updatedAt: Date.now(),
           sheetCount,
         };
-        await transact("readwrite", (store) => store.put(bank));
+        await transact([META, PAYLOADS], "readwrite", (meta, payloads) => {
+          meta.put(bank);
+          payloads.put(records, bank.id);
+        });
         banks = banks
           .filter((b) => b.id !== bank.id)
           .concat(bank)
           .sort((a, b) => b.updatedAt - a.updatedAt);
-        activeBankId = bank.id;
+        await selectBank(bank, records);
       } catch (err) {
-        showError(`${file.name}：${err?.message || "解析失败"}`);
+        const message = err?.name === "QuotaExceededError" ? "本地存储空间不足，请释放空间后重试。" : err?.message;
+        showError(`${file.name}：${message || "解析失败"}`);
       }
     }
     if (els.loadError.classList.contains("hidden")) closeUpload();
-    render();
   }
-  function activeBank() {
-    return banks.find((b) => b.id === activeBankId) || banks[0];
-  }
-  function render() {
-    const has = banks.length > 0;
-    els.firstUse.classList.toggle("hidden", has);
-    els.workspace.classList.toggle("hidden", !has);
-    if (!has) {
-      cancelBatch();
-      els.results.replaceChildren();
+
+  // Keep only the active payload. A later selection supersedes any pending read.
+  async function selectBank(bank, imported) {
+    const current = ++selection;
+    cancelBatch();
+    questions = undefined;
+    activeBankId = bank?.id || "";
+    els.results.replaceChildren();
+    els.resultSummary.textContent = "";
+    renderList();
+    if (!bank) {
+      els.workspace.classList.add("hidden");
+      els.firstUse.classList.remove("hidden");
       return;
     }
-    if (!activeBankId) activeBankId = banks[0].id;
-    renderList();
-    const bank = activeBank();
-    els.fileSummary.textContent = `${bank.name} · 共 ${bank.questions.length} 条内容`;
-    search();
+    els.fileSummary.textContent = `${bank.name} · 共 ${bank.count} 条内容`;
+    try {
+      const rows = imported ?? await transact([PAYLOADS], "readonly", store => store.get(bank.id));
+      if (current !== selection) return;
+      questions = imported ?? rows.map(indexRecord);
+      els.firstUse.classList.add("hidden");
+      els.workspace.classList.remove("hidden");
+      search();
+    } catch {
+      if (current !== selection) return;
+      activeBankId = "";
+      renderList();
+      showError("读取题库失败，请重新选择或导入。");
+    }
   }
   function renderList() {
     els.bankCount.textContent = `${banks.length} 个`;
     els.bankList.innerHTML = banks
       .map(
         (b) =>
-          `<div class="bank-item ${b.id === activeBankId ? "active" : ""}" data-id="${esc(b.id)}"><button class="bank-select" type="button"><strong>${esc(b.name)}</strong><span>${b.questions.length} 条 · ${esc(b.sheetCount || 1)} 个工作表</span></button><button class="bank-delete" type="button" aria-label="删除题库" data-delete="${esc(b.id)}">×</button></div>`,
+          `<div class="bank-item ${b.id === activeBankId ? "active" : ""}" data-id="${esc(b.id)}"><button class="bank-select" type="button"><strong>${esc(b.name)}</strong><span>${b.count} 条 · ${esc(b.sheetCount || 1)} 个工作表</span></button><button class="bank-delete" type="button" aria-label="删除题库" data-delete="${esc(b.id)}">×</button></div>`,
       )
       .join("");
   }
@@ -133,10 +172,9 @@
     cancelAnimationFrame(pendingBatch);
   }
   function search() {
-    const bank = activeBank();
-    if (!bank || composing) return;
+    if (!questions || composing) return;
     const { terms, matches } = query(els.searchInput.value, els.typeFilter.value);
-    const matched = terms.length ? bank.questions.filter(matches) : [];
+    const matched = terms.length ? questions.filter(matches) : [];
     els.resetSearchBtn.classList.toggle("hidden", !terms.length);
     els.emptyState.classList.toggle("hidden", !!terms.length);
     els.noResult.classList.toggle("hidden", !terms.length || !!matched.length);
@@ -274,7 +312,10 @@
       if (activeBankId === id) cancelBatch();
       enqueue(async () => {
         try {
-          await transact("readwrite", (store) => store.delete(id));
+          await transact([META, PAYLOADS], "readwrite", (meta, payloads) => {
+            meta.delete(id);
+            payloads.delete(id);
+          });
         } catch {
           if (activeBankId === id) search();
           showError("删除资料库失败，请重试。");
@@ -282,16 +323,14 @@
         }
         banks = banks.filter((b) => b.id !== id);
         if (activeBankId === id) {
-          activeBankId = banks[0]?.id || "";
-          render();
+          await selectBank(banks[0]);
         } else renderList();
       });
       return;
     }
     const item = e.target.closest(".bank-item");
     if (item && item.dataset.id !== activeBankId) {
-      activeBankId = item.dataset.id;
-      render();
+      selectBank(banks.find(bank => bank.id === item.dataset.id));
     }
   });
   els.typeFilter.addEventListener("change", search);
@@ -317,11 +356,9 @@
   const ready = (async () => {
     try {
       db = await openDb();
-      banks = (await transact("readonly", (store) => store.getAll()))
-        .map((bank) => ({ ...bank, questions: (bank.questions || []).map(indexRecord) }))
+      banks = (await transact([META], "readonly", store => store.getAll()))
         .sort((a, b) => b.updatedAt - a.updatedAt);
-      activeBankId = banks[0]?.id || "";
-      render();
+      await selectBank(banks[0]);
       return true;
     } catch {
       showError("浏览器本地存储初始化失败，请确认未处于严格隐私模式。");
