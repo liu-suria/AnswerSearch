@@ -125,7 +125,14 @@ const AnswerSearch = (() => {
     q.sheetName ??= "";
     q.type = q.options.some(Boolean) ? "choice" : "qa";
     q.kind ||= q.type === "choice" ? "question" : "qa";
-    if (!q.searchText || !q.pinyinText) {
+    const convert = typeof globalThis.pinyinPro?.pinyin === "function";
+    if (q.searchText && q.indexVersion !== 2) {
+      q.searchText = "";
+      q.pinyinText = "";
+    }
+    q.indexVersion = 2;
+    q.pinyinText ||= "";
+    if (!q.searchText || (!q.pinyinText && convert)) {
       const text = [
         q.question,
         q.answer,
@@ -133,9 +140,9 @@ const AnswerSearch = (() => {
         ...q.options,
         ...q.extras.flatMap((x) => [x.label, x.value]),
         q.sheetName,
-      ].join(" ");
+      ].join("\u001f");
       q.searchText ||= normalize(text);
-      q.pinyinText ||= pinyinText(text);
+      if (convert) q.pinyinText ||= normalize(pinyinText(text));
     }
     return q;
   }
@@ -153,13 +160,16 @@ const AnswerSearch = (() => {
     const pair = !used.size && headers.length === 2;
     return rows.map((row, i) => {
       const options = ["A", "B", "C", "D", "E", "F"].map((letter) => row[columns["option" + letter]] || "");
-      const primary = row[columns.question] ? columns.question : row.findIndex((v, j) => v && !used.has(j));
-      const question = row[primary] || row.find(Boolean);
-      const answer = pair ? (row[0] ? row[1] || "" : "") : row[columns.answer] || "";
+      let primary = row[columns.question] ? columns.question : row.findIndex((v, j) => v && !used.has(j));
+      if (primary < 0) primary = row.findIndex(Boolean);
+      const question = row[primary];
+      const answerColumn = pair ? 1 : columns.answer;
+      const answer = primary === answerColumn ? "" : row[answerColumn] || "";
       const extras = [];
       if (!pair)
         row.forEach((value, j) => {
-          if (value && j !== primary && !used.has(j)) extras.push({ label: headers[j], value });
+          if (value && (j === columns.type || (j !== primary && !used.has(j))))
+            extras.push({ label: headers[j], value });
         });
       const kind = options.some(Boolean)
         ? "question"

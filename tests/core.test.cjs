@@ -49,3 +49,36 @@ test("旧记录和导入记录共用索引，保留原拼音", () => {
   assert.ok(query("beiJing 城市", "choice").matches(old));
   assert.ok(!query("北京", "qa").matches(q));
 });
+
+test("分类原样可检索，题型筛选仍取决于选项", () => {
+  for (const label of ["分类", "题型", "类型"]) {
+    const [q, empty] = parseSheet([["问题", label], ["首都", "世界地理"], ["其他", ""]], "表");
+    assert.deepEqual(q.extras, [{ label, value: "世界地理" }]);
+    assert.deepEqual(empty.extras, []);
+    assert.ok(query("地理", "qa").matches(q));
+    assert.ok(!query("地理", "choice").matches(q));
+  }
+});
+
+test("知识内容只在同一列回退时去重", () => {
+  assert.equal(parseSheet([["知识内容"], ["甲"]], "表")[0].answer, "");
+  assert.equal(parseSheet([["问题", "知识内容"], ["甲", "甲"]], "表")[0].answer, "甲");
+});
+
+test("离线重载有效索引不再遍历附加字段", () => {
+  const [q] = parseSheet([["问题"], ["甲"]], "表");
+  // Existing fields are initialized on reload, but their contents should never be scanned.
+  Object.defineProperty(q, "extras", { value: { flatMap() { throw Error("重复扫描"); } } });
+  indexRecord(q, 0);
+});
+
+test("旧索引重建，字段内忽略空格，字段间仅分词匹配", () => {
+  global.pinyinPro = { pinyin: s => [...s].map(c => ({ 乙: "yi", 丙: "bing" })[c] || c) };
+  try {
+    const q = indexRecord({ question: "甲 乙", answer: "丙丁", searchText: "甲乙丙丁", pinyinText: "jiayibingding" }, 0);
+    for (const term of ["乙丙", "yibing"]) assert.ok(!query(term, "all").matches(q));
+    for (const term of ["甲乙", "乙 丙", "yi bing"]) assert.ok(query(term, "all").matches(q));
+  } finally {
+    delete global.pinyinPro;
+  }
+});
