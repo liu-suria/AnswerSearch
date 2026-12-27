@@ -15,3 +15,5 @@ jobs:
       - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.65.1 xlsx@0.18.5 pinyin-pro@3.26.0
       - run: npx playwright install --with-deps chromium
       - run: node tests/browser.cjs
+      - run: node --test tests/storage.cjs
+      - run: node tests/progressive.cjs

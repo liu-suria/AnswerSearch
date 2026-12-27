@@ -31,6 +31,8 @@ const assert = require("node:assert/strict");
             input.value = text;
             input.dispatchEvent(new Event("input"));
           }
+          // Stop the upload panel's smooth scroll at the same viewport origin.
+          window.scrollTo({ top: 0, behavior: "instant" });
           const frame = () => new Promise(requestAnimationFrame);
           search("城市");
           await frame();

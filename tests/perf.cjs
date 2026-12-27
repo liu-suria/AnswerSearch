@@ -81,16 +81,18 @@ async function sample(browser, root, ext) {
       const req = indexedDB.open("answersearch-db");
       req.onsuccess = () => resolve(req.result);
     });
-    const [bank] = await new Promise(resolve => {
-      const req = db.transaction("banks").objectStore("banks").getAll();
+    const store = db.version === 1 ? "banks" : "bankPayloads";
+    const [stored] = await new Promise(resolve => {
+      const req = db.transaction(store).objectStore(store).getAll();
       req.onsuccess = () => resolve(req.result);
     });
+    const questions = db.version === 1 ? stored.questions : stored;
     db.close();
     const queries = ["route9876", "route987", "route987 城", "route987 城市", "route987 chengshi", "无结果"];
     let t = performance.now();
     let hits = 0;
     for (let i = 0; i < 4; i++)
-      for (const term of queries) hits += bank.questions.filter(AnswerSearch.query(term, "all").matches).length;
+      for (const term of queries) hits += questions.filter(AnswerSearch.query(term, "all").matches).length;
     const scan = performance.now() - t;
     t = performance.now();
     const output = queries.map(term => {
@@ -106,11 +108,23 @@ async function sample(browser, root, ext) {
     while (results.childElementCount < count) await new Promise(requestAnimationFrame);
     const height = results.offsetHeight;
     const full = performance.now() - t;
-    const bytes = new TextEncoder().encode(JSON.stringify([bank.questions, hits, output, results.innerHTML]));
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-    return { scan, incremental, first, full, height, digest };
+    const html = results.innerHTML;
+    async function hash(records) {
+      const bytes = new TextEncoder().encode(JSON.stringify([records, hits, output, html]));
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    }
+    const raw = await hash(questions);
+    // Only the derived index format differs across schemas. Keep raw hashes within
+    // each version, and compare all fields, hits and HTML across versions.
+    const digest = await hash(questions.map(({ indexVersion, searchText, pinyinText, ...fields }) => ({
+      ...fields, searchText: searchText.replace(/\u001f/g, ""),
+      pinyinText: pinyinText.replace(/[\s\u001f]/g, ""),
+    })));
+    return { scan, incremental, first, full, height, digest, raw };
   }, count);
-  const { digest, height, ...times } = result;
+  const { digest, raw, height, ...times } = result;
+  const rawHash = Buffer.from(raw).toString("hex");
+  assert.equal(rawHash, digests[root + ext] ??= rawHash);
   assert.ok(height > 0);
   const hash = Buffer.from(digest).toString("hex");
   assert.equal(hash, digests[ext] ??= hash);
@@ -126,7 +140,8 @@ async function sample(browser, root, ext) {
   try {
     for (const label of labels) {
       const root = label === "B" ? "." : "perf-base";
-      const files = ["index.html", "app.js", "core.js", "styles.css", "smart.css", "favicon.svg"]
+      const files = ["index.html", "app.js", "core.js", "styles.css", "smart.css", "favicon.svg",
+        ...(root === "." ? ["import-worker.js"] : [])]
         .map(file => readFileSync(root + "/" + file));
       const size = fn => files.reduce((n, f) => n + fn(f).length, 0);
       console.log(label, size(f => f), size(gzipSync), createHash("sha256").update(Buffer.concat(files)).digest("hex"));
