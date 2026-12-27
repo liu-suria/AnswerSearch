@@ -51,9 +51,14 @@
       }),
     }));
   }
-  async function handleFiles(files) {
+  function handleFiles(files) {
+    const snapshot = Array.from(files);
+    els.fileInput.value = "";
+    enqueue(() => importFiles(snapshot));
+  }
+  async function importFiles(files) {
     hideError();
-    for (const file of [...files]) {
+    for (const file of files) {
       const ext = file.name.split(".").pop().toLowerCase();
       if (!["xlsx", "xls", "csv"].includes(ext)) {
         showError(`${file.name} 格式不支持`);
@@ -81,7 +86,6 @@
         showError(`${file.name}：${err?.message || "解析失败"}`);
       }
     }
-    els.fileInput.value = "";
     if (els.loadError.classList.contains("hidden")) closeUpload();
     render();
   }
@@ -98,6 +102,12 @@
       return;
     }
     if (!activeBankId) activeBankId = banks[0].id;
+    renderList();
+    const bank = activeBank();
+    els.fileSummary.textContent = `${bank.name} · 共 ${bank.questions.length} 条内容`;
+    search();
+  }
+  function renderList() {
     els.bankCount.textContent = `${banks.length} 个`;
     els.bankList.innerHTML = banks
       .map(
@@ -105,9 +115,6 @@
           `<div class="bank-item ${b.id === activeBankId ? "active" : ""}" data-id="${esc(b.id)}"><button class="bank-select" type="button"><strong>${esc(b.name)}</strong><span>${b.questions.length} 条 · ${esc(b.sheetCount || 1)} 个工作表</span></button><button class="bank-delete" type="button" aria-label="删除题库" data-delete="${esc(b.id)}">×</button></div>`,
       )
       .join("");
-    const bank = activeBank();
-    els.fileSummary.textContent = `${bank.name} · 共 ${bank.questions.length} 条内容`;
-    search();
   }
 
   let composing = false;
@@ -224,12 +231,12 @@
   els.searchInput.addEventListener("input", (e) => {
     if (!e.isComposing) search();
   });
-  els.bankList.addEventListener("click", async (e) => {
+  els.bankList.addEventListener("click", (e) => {
     const del = e.target.closest("[data-delete]");
     if (del) {
       e.stopPropagation();
       const id = del.dataset.delete;
-      if (confirm("确认删除这个本地题库？")) {
+      if (confirm("确认删除这个本地题库？")) enqueue(async () => {
         try {
           await transact("readwrite", (store) => store.delete(id));
         } catch {
@@ -237,13 +244,15 @@
           return;
         }
         banks = banks.filter((b) => b.id !== id);
-        if (activeBankId === id) activeBankId = banks[0]?.id || "";
-        render();
-      }
+        if (activeBankId === id) {
+          activeBankId = banks[0]?.id || "";
+          render();
+        } else renderList();
+      });
       return;
     }
     const item = e.target.closest(".bank-item");
-    if (item) {
+    if (item && item.dataset.id !== activeBankId) {
       activeBankId = item.dataset.id;
       render();
     }
@@ -268,7 +277,7 @@
       els.searchInput.focus();
     }
   });
-  (async () => {
+  const ready = (async () => {
     try {
       db = await openDb();
       banks = (await transact("readonly", (store) => store.getAll()))
@@ -276,9 +285,16 @@
         .sort((a, b) => b.updatedAt - a.updatedAt);
       activeBankId = banks[0]?.id || "";
       render();
+      return true;
     } catch {
       showError("浏览器本地存储初始化失败，请确认未处于严格隐私模式。");
       els.firstUse.classList.remove("hidden");
     }
   })();
+  let mutations = ready;
+  function enqueue(action) {
+    mutations = mutations.then(async () => {
+      if (await ready) await action();
+    }).catch(() => showError("本地题库操作失败，请重试。"));
+  }
 })();
