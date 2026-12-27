@@ -92,7 +92,11 @@
     const has = banks.length > 0;
     els.firstUse.classList.toggle("hidden", has);
     els.workspace.classList.toggle("hidden", !has);
-    if (!has) return;
+    if (!has) {
+      cancelAnimationFrame(pendingBatch);
+      els.results.replaceChildren();
+      return;
+    }
     if (!activeBankId) activeBankId = banks[0].id;
     els.bankCount.textContent = `${banks.length} 个`;
     els.bankList.innerHTML = banks
@@ -107,6 +111,7 @@
   }
 
   let composing = false;
+  let pendingBatch;
   function search() {
     const bank = activeBank();
     if (!bank || composing) return;
@@ -117,7 +122,18 @@
     els.noResult.classList.toggle("hidden", !terms.length || !!matched.length);
     els.resultSummary.textContent = terms.length ? `命中 ${matched.length} 条` : "请输入关键词";
     const highlight = highlighter(terms);
-    els.results.innerHTML = matched.map((q, i) => card(q, i, highlight)).join("");
+    cancelAnimationFrame(pendingBatch);
+    els.results.replaceChildren();
+    // Keep the exact count and order, but let a new query cancel unseen work.
+    let next = 0;
+    function appendBatch() {
+      const end = Math.min(next + (next ? 400 : 20), matched.length);
+      let html = "";
+      for (; next < end; next++) html += card(matched[next], next, highlight);
+      els.results.insertAdjacentHTML("beforeend", html);
+      if (next < matched.length) pendingBatch = requestAnimationFrame(appendBatch);
+    }
+    appendBatch();
   }
 
   function highlighter(terms) {
