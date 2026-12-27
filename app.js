@@ -124,16 +124,19 @@
     const highlight = highlighter(terms);
     cancelAnimationFrame(pendingBatch);
     els.results.replaceChildren();
-    // Keep the exact count and order, but let a new query cancel unseen work.
-    let next = 0;
-    function appendBatch() {
-      const end = Math.min(next + (next ? 400 : 20), matched.length);
+    function append(start, end) {
       let html = "";
-      for (; next < end; next++) html += card(matched[next], next, highlight);
+      for (let i = start; i < end; i++) html += card(matched[i], i, highlight);
       els.results.insertAdjacentHTML("beforeend", html);
-      if (next < matched.length) pendingBatch = requestAnimationFrame(appendBatch);
     }
-    appendBatch();
+    const first = Math.min(20, matched.length);
+    append(0, first);
+    if (first < matched.length) {
+      // Give the first cards a paint opportunity before one final layout.
+      pendingBatch = requestAnimationFrame(() => {
+        pendingBatch = requestAnimationFrame(() => append(first, matched.length));
+      });
+    }
   }
 
   function highlighter(terms) {
