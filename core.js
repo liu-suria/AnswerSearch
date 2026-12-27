@@ -232,6 +232,24 @@ const AnswerSearch = (() => {
       );
     return { terms, matches };
   }
-  return { parseSheet, parseCsvMatrix, indexRecord, query };
+  async function readFile(file, ext) {
+    if (ext === "csv")
+      return { records: parseSheet(parseCsvMatrix(await file.text()), "CSV"), sheetCount: 1 };
+    if (!globalThis.XLSX) throw new Error("Excel 解析组件加载失败，请检查网络或改用 CSV。");
+    const book = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
+    if (!book.SheetNames.length) throw new Error("文件中没有可读取的工作表。");
+    const records = [];
+    for (const name of book.SheetNames) {
+      const matrix = XLSX.utils.sheet_to_json(book.Sheets[name], {
+        header: 1,
+        defval: "",
+        raw: false,
+        blankrows: false,
+      });
+      for (const record of parseSheet(matrix, name)) records.push(record);
+    }
+    return { records, sheetCount: book.SheetNames.length };
+  }
+  return { parseSheet, parseCsvMatrix, indexRecord, query, readFile };
 })();
 if (typeof module !== "undefined") module.exports = AnswerSearch;

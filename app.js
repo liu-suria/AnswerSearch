@@ -7,7 +7,7 @@
   let banks = [],
     activeBankId = "",
     db;
-  const { parseSheet, parseCsvMatrix, indexRecord, query } = AnswerSearch;
+  const { indexRecord, query } = AnswerSearch;
   function openDb() {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -37,19 +37,29 @@
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#039;");
   async function readFile(file, ext) {
-    if (ext === "csv") return [{ name: "CSV", matrix: parseCsvMatrix(await file.text()) }];
-    if (!window.XLSX) throw new Error("Excel 解析组件加载失败，请检查网络或改用 CSV。");
-    const book = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
-    if (!book.SheetNames.length) throw new Error("文件中没有可读取的工作表。");
-    return book.SheetNames.map((name) => ({
-      name,
-      matrix: XLSX.utils.sheet_to_json(book.Sheets[name], {
-        header: 1,
-        defval: "",
-        raw: false,
-        blankrows: false,
-      }),
-    }));
+    if (location.protocol !== "file:" && window.Worker) {
+      let worker;
+      try {
+        worker = new Worker("import-worker.js");
+        const result = await new Promise((resolve, reject) => {
+          worker.onmessage = e => resolve(e.data);
+          worker.onerror = e => { e.preventDefault(); reject(e); };
+          worker.onmessageerror = reject;
+          worker.postMessage({
+            file, ext,
+            scripts: [ext !== "csv" && window.XLSX && els.xlsxScript.src,
+              window.pinyinPro && els.pinyinScript.src].filter(Boolean),
+          });
+        });
+        if (result.error) throw new Error(result.error);
+        return result;
+      } catch {
+        // A blocked worker or unavailable worker dependency can use the page's scripts.
+      } finally {
+        worker?.terminate();
+      }
+    }
+    return AnswerSearch.readFile(file, ext);
   }
   function handleFiles(files) {
     const snapshot = Array.from(files);
@@ -65,8 +75,7 @@
         continue;
       }
       try {
-        const sheets = await readFile(file, ext);
-        const records = sheets.flatMap((s) => parseSheet(s.matrix, s.name));
+        const { records, sheetCount } = await readFile(file, ext);
         if (!records.length) throw new Error("未识别到有效内容");
         const existing = banks.find((b) => b.name === file.name);
         const bank = {
@@ -74,7 +83,7 @@
           name: file.name,
           questions: records,
           updatedAt: Date.now(),
-          sheetCount: sheets.length,
+          sheetCount,
         };
         await transact("readwrite", (store) => store.put(bank));
         banks = banks

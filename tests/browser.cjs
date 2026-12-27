@@ -54,9 +54,10 @@ const { pathToFileURL } = require("node:url");
     const payload = "<img src=x onerror=window.injected=1> & mark 北京";
     for (const name of ["甲表", "乙表"]) {
       const sheet = XLSX.utils.aoa_to_sheet([
-        ["问题", "答案", "地区"],
-        [payload, "首都", name],
+        ["问题", "答案", "地区", "编号"],
+        [payload, "首都", name, 7],
       ]);
+      sheet.D2.z = "0000";
       XLSX.utils.book_append_sheet(book, sheet, name);
     }
     for (const bookType of ["xls", "xlsx"]) {
@@ -69,6 +70,8 @@ const { pathToFileURL } = require("node:url");
       await page.locator("#uploadPanel").waitFor({ state: "hidden" });
       await input.fill("beijing 首都");
       assert.equal(await cards.count(), 2);
+      assert.deepEqual(await cards.locator(".sheet-badge").allTextContents(), ["甲表", "乙表"]);
+      assert.deepEqual(await cards.locator(".extra-row:last-child span").allTextContents(), ["0007", "0007"]);
       await input.fill("北京 mark 乙表");
       assert.equal(await cards.count(), 1);
       assert.equal(await cards.locator(".question-text").textContent(), payload);
