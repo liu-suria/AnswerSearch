@@ -1,0 +1,51 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { parseSheet, parseCsvMatrix, indexRecord, query } = require("../core.js");
+
+test("CSV 引号、换行、空行、重复列与相同值保留", () => {
+  const rows = parseCsvMatrix('\ufeff问题,答案,城市,城市\r\n\r\n"谁,在哪","他说""好""\n再见",北京,北京');
+  const [q] = parseSheet(rows, "测试");
+  assert.equal(q.question, "谁,在哪");
+  assert.equal(q.answer, '他说"好"\n再见');
+  assert.deepEqual(q.extras, [
+    { label: "城市", value: "北京" },
+    { label: "城市_2", value: "北京" },
+  ]);
+  assert.ok(query("北京 再见 测试", "qa").matches(q));
+  assert.ok(!query("北京 上海", "all").matches(q));
+});
+test("单列、无表头两列、普通多列和空表", () => {
+  assert.deepEqual(parseSheet([[" "], []], "表"), []);
+  assert.equal(parseSheet([[0]], "表")[0].question, "0");
+  assert.equal(parseSheet([["甲", "乙"]], "表")[0].answer, "乙");
+  const [q] = parseSheet(
+    [
+      ["品名", "颜色", "库存"],
+      ["笔", "红", 0],
+    ],
+    "表",
+  );
+  assert.equal(q.extras[1].value, "0");
+});
+test("旧记录和导入记录共用索引，保留原拼音", () => {
+  const [q] = parseSheet(
+    [
+      ["题干", "选项B", "答案"],
+      ["城市", "北京", "B"],
+    ],
+    "表",
+  );
+  const old = indexRecord(
+    {
+      question: "城市",
+      options: ["", "北京", "", "", "", ""],
+      answer: "B",
+      sheetName: "表",
+      pinyinText: "beijing",
+    },
+    0,
+  );
+  assert.equal(q.searchText, old.searchText);
+  assert.ok(query("beiJing 城市", "choice").matches(old));
+  assert.ok(!query("北京", "qa").matches(q));
+});
